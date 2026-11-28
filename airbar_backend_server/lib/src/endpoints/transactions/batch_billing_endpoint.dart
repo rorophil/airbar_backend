@@ -297,7 +297,8 @@ class BatchBillingEndpoint extends Endpoint {
             totalAmount: total,
             timestamp: DateTime.now(),
             balanceAfter: buyer.balance,
-            notes: 'Lot $requestKey - admin #$adminId',
+            notes:
+                'Lot $requestKey - admin ${admin.firstName} ${admin.lastName}',
           ),
           transaction: tx,
         );
