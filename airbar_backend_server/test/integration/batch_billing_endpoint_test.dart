@@ -104,6 +104,10 @@ void main() {
         '1234',
         lines,
       );
+      expect(
+        result.map((transaction) => transaction.notes),
+        everyElement('Lot request-a - admin Admin Test'),
+      );
       await endpoints.user.deactivateUser(sessions, first.id!);
       final retry = await endpoints.batchBilling.charge(
         sessions,
@@ -113,6 +117,7 @@ void main() {
         lines,
       );
       expect(result.map((t) => t.id), retry.map((t) => t.id));
+      expect(retry.map((t) => t.notes), result.map((t) => t.notes));
       await endpoints.user.reactivateUser(sessions, first.id!);
       expect(await endpoints.cart.getCart(sessions, first.id!), hasLength(1));
       final cancelledAfterSale = await endpoints.batchBilling.cancel(
