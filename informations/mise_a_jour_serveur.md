@@ -1,8 +1,10 @@
 # Guide de mise à jour du serveur AirBar (upgrade depuis GitHub)
 
-**Objectif :** Récupérer une nouvelle version du code depuis le repository GitHub et la déployer sans perte de données, avec possibilité de revenir en arrière en cas de problème.
+**Objectif :** Récupérer une nouvelle version du code depuis GitHub et préparer son déploiement avec sauvegarde et plan de retour arrière. Une migration ou une restauration peut entraîner une perte de données : tester la procédure avant la production.
 
 **Prérequis :** La stack tourne déjà via Docker Compose (voir `installation_serveur_production.md`).
+
+**Retour d'expérience :** [mise à jour de la VM UbuntuTest du 2 décembre 2026](synthese_mise_a_jour_ubuntu_test_2026-12-02.md).
 
 ---
 
@@ -29,6 +31,7 @@ git log -1 --oneline
 ```
 
 **📝 Notez le commit actuel** : il servira de point de retour si l'upgrade échoue.
+Notez aussi la branche, le mode réellement utilisé (`RUNMODE`), le projet et les volumes Compose, ainsi que l'adresse publique et les fichiers Compose supplémentaires éventuels. Ne vous fiez pas uniquement au nom des conteneurs ou du dossier.
 
 ## 2. Sauvegarder la base de données (obligatoire)
 
@@ -36,54 +39,47 @@ git log -1 --oneline
 
 ### Windows (PowerShell)
 
-Créez d'abord le dossier `backups` s'il n'existe pas encore :
+Créez le dossier `backups` dans le dossier personnel de l'utilisateur, hors du dépôt :
 
 ```powershell
-mkdir backups -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path "$HOME\backups" | Out-Null
 ```
 
-Puis effectuez le dump et copiez-le localement :
+Vérifiez que ses droits d'accès sont limités à l'utilisateur autorisé, puis effectuez le dump :
 
 ```powershell
 docker exec airbar_postgres_prod pg_dump -U postgres -d airbar_backend -F c -f /tmp/airbar_backup.dump
-docker cp airbar_postgres_prod:/tmp/airbar_backup.dump .\backups\airbar_backup_$(Get-Date -Format 'yyyyMMdd_HHmmss').dump
+docker cp airbar_postgres_prod:/tmp/airbar_backup.dump "$HOME\backups\airbar_backup_$(Get-Date -Format 'yyyyMMdd_HHmmss').dump"
 ```
 
 ### Linux (Bash)
 
-Créez le dossier `backups` :
+Créez `~/backups` dans le dossier personnel de l'utilisateur, hors du dépôt :
 
 ```bash
-mkdir -p backups
+umask 077
+mkdir -p ~/backups
 ```
 
-Effectuez le dump et copiez-le localement :
+Si le dossier existait déjà, vérifiez que ses droits d'accès sont adaptés. Effectuez le dump et copiez-le dans ce dossier :
 
 ```bash
 docker exec airbar_postgres_prod pg_dump -U postgres -d airbar_backend -F c -f /tmp/airbar_backup.dump
-docker cp airbar_postgres_prod:/tmp/airbar_backup.dump ./backups/airbar_backup_$(date +%Y%m%d_%H%M%S).dump
+docker cp airbar_postgres_prod:/tmp/airbar_backup.dump ~/backups/airbar_backup_$(date +%Y%m%d_%H%M%S).dump
 ```
 
-## 3. Sauvegarder les fichiers locaux non versionnés
+Adaptez le nom du conteneur, l'utilisateur et la base à votre installation. Vérifiez le fichier obtenu avec `pg_restore --list` sur une machine disposant de cet outil, puis testez régulièrement une restauration sur une base isolée. Le dossier personnel reste sur le même serveur : conservez aussi une copie sécurisée **hors du serveur** ; le dump peut contenir des données sensibles.
 
-Ces fichiers ne viennent pas de Git et doivent être préservés :
+## 3. Sauvegarder les fichiers de configuration locaux
+
+Sauvegardez la configuration effective, qu'elle soit suivie par Git ou non :
 
 - `.env`
-- `config/production.yaml` (si personnalisé localement)
+- `config/production.yaml` ou `config/staging.yaml`, selon le mode et les personnalisations
+- fichiers Compose supplémentaires, `Caddyfile`, certificats et autres fichiers locaux nécessaires
+- volumes et configuration Caddy : la clé privée de la CA doit rester confidentielle
 
-### Windows (PowerShell)
-
-```powershell
-copy .env .env.backup
-copy config\production.yaml config\production.yaml.backup
-```
-
-### Linux (Bash)
-
-```bash
-cp .env .env.backup
-cp config/production.yaml config/production.yaml.backup
-```
+Placez ces copies **hors du dépôt**, avec des droits d'accès restreints et une copie sécurisée hors serveur. Une copie `.backup` dans le dépôt peut elle aussi être incluse dans un stash. Le contexte de build Docker peut aussi inclure des fichiers du dépôt : ne laissez pas de sauvegardes ni de clés privées dans ce contexte. Ne publiez ni secrets, ni clé privée, ni dumps.
 
 ## 4. Récupérer la nouvelle version du code
 
@@ -95,10 +91,10 @@ git fetch origin
 git status
 ```
 
-Si vous avez des modifications locales non commitées et non voulues, vérifiez-les avant de continuer (`git diff`). Sinon :
+Vérifiez les changements locaux (`git status`, puis `git diff` si nécessaire). Attention : les différences et l'historique peuvent afficher des secrets. Si l'arbre de travail est propre et que la branche courante est `prod` :
 
 ```powershell
-git pull origin prod
+git pull --ff-only origin prod
 ```
 
 ### Linux (Bash)
@@ -109,17 +105,17 @@ git fetch origin
 git status
 ```
 
-Si vous avez des modifications locales non commitées et non voulues, vérifiez-les avant de continuer (`git diff`). Sinon :
+Même précaution : si l'arbre de travail est propre et que la branche courante est `prod` :
 
 ```bash
-git pull origin prod
+git pull --ff-only origin prod
 ```
 
 ---
 
 ### 4bis. Si la nouvelle version est sur une autre branche que `prod`
 
-> **Cas concret actuel :** `securite` est une branche de production distincte, contenant l'architecture Caddy + TLS + certificate pinning, **non fusionnée dans `prod`** (voir [migration_http_vers_caddy_tls.md](migration_http_vers_caddy_tls.md)). Les instructions ci-dessous s'appliquent telles quelles en remplaçant `<nom-de-la-nouvellebranche>` par `securite`.
+> **Cas testé le 2 décembre 2026 :** `securite` contient l'architecture Caddy + TLS + certificate pinning et a été déployée sur la VM de test. Vérifiez son statut réel et choisissez la branche approuvée avant toute production (voir [migration_http_vers_caddy_tls.md](migration_http_vers_caddy_tls.md)).
 
 Si le code à déployer se trouve sur une branche différente (ex: `securite`, `release/1.2`, `hotfix-xyz`), n'utilisez pas `git pull origin prod`. Procédez ainsi :
 
@@ -139,143 +135,112 @@ git fetch origin
 git branch -r
 ```
 
-`git branch -r` liste les branches distantes disponibles pour vérifier le nom exact de la branche.
+`git branch -r` liste les références distantes déjà récupérées. Si un clone limité à une branche ne montre pas `origin/securite`, vérifiez que la branche existe, puis ajoutez-la aux branches suivies :
 
-**Cas A - vous êtes déjà sur `prod` en local et voulez basculer définitivement sur la nouvelle branche :**
-
-**Windows :**
-```powershell
-git checkout <nom-de-la-nouvellebranche>
-git pull origin <nom-de-la-nouvellebranche>
-```
-
-**Linux :**
 ```bash
-git checkout <nom-de-la-nouvellebranche>
-git pull origin <nom-de-la-nouvellebranche>
+git ls-remote --heads origin securite
+git remote set-branches --add origin securite
+git fetch origin
+git branch -r
 ```
 
-**Cas B - la branche n'existe pas encore en local (première fois) :**
+N'exécutez les trois dernières commandes que si la première affiche bien la branche. Pour une autre branche, remplacez `securite` par son nom réel.
 
-**Windows :**
-```powershell
-git checkout -b <nom-de-la-nouvellebranche> origin/<nom-de-la-nouvellebranche>
-```
+Si des fichiers locaux empêchent le changement de branche et doivent être conservés sans commit, sauvegardez-les d'abord hors du dépôt, puis :
 
-**Linux :**
 ```bash
-git checkout -b <nom-de-la-nouvellebranche> origin/<nom-de-la-nouvellebranche>
+git status --short
+git stash push --include-untracked -m "Configuration avant changement de branche"
+git stash list
 ```
 
-Vérifiez ensuite que vous êtes bien sur la bonne branche et à jour :
+Le stash englobe tous les changements suivis et fichiers non suivis du dépôt, y compris les sauvegardes qui s'y trouvent ; il ne comprend pas les fichiers ignorés comme `.env` s'il est ignoré. Il reste local, mais peut contenir des secrets en clair dans les données Git : protégez-le, ne le considérez pas comme une sauvegarde externe et ne l'appliquez pas aveuglément sur la nouvelle branche.
 
-**Windows :**
-```powershell
-git status
-git log -1 --oneline
+Première bascule vers la branche distante :
+
+```bash
+git switch --track origin/securite
 ```
 
-**Linux :**
+Si la branche locale existe déjà, utilisez plutôt `git switch securite`. Vérifiez ensuite :
+
 ```bash
 git status
 git log -1 --oneline
+git pull --ff-only origin securite
 ```
 
-Le reste de la procédure (étapes 5 à 8) reste identique. Notez simplement que la commande de rollback à l'étape 9 devra recibler la branche/commit d'origine (`prod` ou celle utilisée avant l'upgrade) plutôt que systématiquement `prod`.
-
-> 💡 **Astuce :** Si vous devez repasser sur `prod` plus tard, utilisez `git checkout prod` puis `git pull origin prod`.
+Inspectez le stash avec `git stash show --stat --include-untracked 'stash@{0}'`. Pour récupérer les fichiers, comparez d'abord leur contenu avec la nouvelle configuration ; `git stash apply 'stash@{0}'` peut produire des conflits et ne supprime pas le stash. N'exécutez pas cette commande sans avoir vérifié ses effets.
 
 ## 5. Comparer les fichiers sensibles
 
 Après le pull, vérifiez si `docker-compose.yaml`, `Dockerfile` ou `config/production.yaml` ont changé (nouvelles variables d'environnement, nouveaux secrets requis, etc.) :
 
 **Windows et Linux :**
+
 ```bash
 git log -p -3 -- airbar_backend_server/docker-compose.yaml
 git log -p -3 -- airbar_backend_server/config/production.yaml
 ```
 
 Si de nouvelles variables `SERVERPOD_PASSWORD_*` ont été ajoutées, complétez votre `.env`.
+Vérifiez aussi `RUNMODE`, `SERVER_ID`, `PUBLIC_ADDRESS`, le fichier `config/<mode>.yaml`, les chemins de volumes et les ports publiés. `docker compose config --services` affiche les services sans révéler les secrets ; la sortie complète de `docker compose config` peut en contenir. Une modification de `config/<mode>.yaml` doit être faite avant le build, car le Dockerfile la copie dans l'image.
 
-## 6. Reconstruire l'image et redémarrer
+## 6. Reconstruire l'image sans démarrer la nouvelle version
 
 ### Windows (PowerShell)
 
 ```powershell
 cd .\airbar_backend_server
-docker compose up -d --build
-docker compose ps
+docker compose build airbar_server
 ```
 
 ### Linux (Bash)
 
 ```bash
 cd airbar_backend_server
-docker compose up -d --build
-docker compose ps
+docker compose build airbar_server
 ```
 
-## 7. Appliquer les nouvelles migrations (si présentes)
+Si vous migrez une installation HTTP vers Caddy, consultez d'abord le [guide de migration](migration_http_vers_caddy_tls.md) : le déploiement du Compose standard peut fermer l'accès HTTP et nécessite des clients compatibles TLS.
+
+## 7. Examiner puis appliquer les migrations
 
 Vérifiez d'abord si de nouvelles migrations sont arrivées :
 
 **Windows et Linux :**
-```bash
-git log -1 --oneline -- migrations/migration_registry.txt
-```
-
-Si oui, appliquez-les en mode production :
-
-### Windows (PowerShell)
-
-```powershell
-docker compose run --rm airbar_server --apply-migrations
-docker compose up -d airbar_server
-```
-
-### Linux (Bash)
 
 ```bash
-docker compose run --rm airbar_server --apply-migrations
-docker compose up -d airbar_server
+docker exec airbar_postgres_prod psql -U postgres -d airbar_backend -c 'SELECT module, version FROM serverpod_migrations ORDER BY id;'
 ```
 
-> **ℹ️ Serverpod 4 :** le `docker-entrypoint.sh` de l'image lance déjà `./bin/server` avec `--mode`, `--server-id`, `--logging` et `--role` lus depuis les variables d'environnement du service (`runmode`, `serverid`, `logging`, `role`). Il suffit donc de transmettre `--apply-migrations`.
->
-> **Ancienne forme (invalide avec l'image actuelle, conservée pour mémoire) :**
->
-> ```bash
-> docker compose run --rm --entrypoint /bin/sh airbar_server -c "./server --mode=production --server-id=prod-001 --logging=normal --role=monolith --apply-migrations"
-> ```
+Depuis `airbar_backend_server`, comparez la version du module `airbar_backend` à l'ordre de `migrations/migration_registry.txt`. Examinez **avant application** chaque `migration.sql` en attente, ainsi que les migrations éventuelles des modules Serverpod. Un `git log` ne détermine pas l'état de la base.
 
-### ⚠️ Ne pas perdre de données lors d'une migration
+Par exemple, pour une migration effectivement en attente :
 
-`--apply-migrations` n'efface pas la base : il n'applique que les migrations pas encore enregistrées dans la table `serverpod_migrations`, et les volumes Docker ne sont pas touchés. Le risque vient du **contenu** des migrations en attente : un `migration.sql` peut contenir des `DROP COLUMN`, `DROP TABLE`, `TRUNCATE` ou `DELETE FROM` qui détruisent des données.
+```bash
+grep -niE 'DROP |TRUNCATE|DELETE FROM' migrations/20261119135038381/migration.sql
+```
 
-1. **Sauvegarder la base juste avant** (étape 2) — indispensable, c'est la seule garantie de retour en arrière :
-   ```bash
-   docker exec airbar_postgres_prod pg_dump -U postgres -d airbar_backend -F c -f /tmp/backup_avant_migration.dump
-   docker cp airbar_postgres_prod:/tmp/backup_avant_migration.dump ./backup_avant_migration_$(date +%Y%m%d_%H%M%S).dump
-   ```
+Remplacez cet identifiant par la migration à examiner. Ce filtre n'est qu'une aide : relisez **tout le SQL**, y compris les modifications potentiellement destructives non détectées. Les chevrons comme `<dossier-en-attente>` ne sont pas un chemin à copier dans le shell.
 
-2. **Identifier les migrations en attente** (celles plus récentes que la dernière version appliquée) :
-   ```bash
-   docker exec airbar_postgres_prod psql -U postgres -d airbar_backend -c 'SELECT module, version FROM serverpod_migrations ORDER BY id;'
-   ls migrations
-   ```
+Après vérification de la sauvegarde et pendant une fenêtre de maintenance, arrêtez les applications et autres processus qui écrivent dans la base. Si des migrations sont nécessaires, exécutez **une seule fois**, en utilisant le même projet Compose, le même fichier d'environnement et les mêmes overlays que le déploiement :
 
-3. **Relire le SQL des migrations en attente** et vérifier que les suppressions ne portent pas sur des données à conserver :
-   ```bash
-   grep -nE "DROP |TRUNCATE|DELETE FROM" migrations/<dossier-en-attente>/migration.sql
-   ```
+```bash
+docker compose stop airbar_server
+docker compose run --rm airbar_server --apply-migrations
+```
 
-4. **Appliquer** avec la commande ci-dessus, puis vérifier les logs (étape 8).
+Cette commande lance aussi un serveur temporaire et reste au premier plan : vérifiez les lignes `Applied database migrations`, puis arrêtez-le avec **Ctrl+C** après initialisation. Contrôlez les versions en base avec la requête ci-dessus. L'entrypoint transmet le mode et l'identifiant configurés : assurez-vous qu'ils correspondent bien à l'environnement visé. Si la commande échoue, n'activez pas la nouvelle application avant diagnostic et, si nécessaire, restauration.
 
-5. **En cas de problème**, restaurer la sauvegarde (voir aussi l'étape 9) :
-   ```bash
-   docker cp ./backup_avant_migration_XXXX.dump airbar_postgres_prod:/tmp/restore.dump
-   docker exec airbar_postgres_prod pg_restore -U postgres -d airbar_backend -c /tmp/restore.dump
-   ```
+Puis démarrez la nouvelle version :
+
+```bash
+docker compose up -d airbar_server caddy
+docker compose ps
+```
+
+Adaptez les services si l'installation n'utilise pas Caddy. Même sans migration, déployez uniquement après avoir validé configuration et compatibilité.
 
 Ne jamais exécuter `docker compose down -v` : l'option `-v` supprime les volumes `postgres_data` (base) et `caddy_data` (CA locale Caddy).
 
@@ -284,87 +249,48 @@ Ne jamais exécuter `docker compose down -v` : l'option `-v` supprime les volume
 ### Logs du serveur
 
 **Windows :**
+
 ```powershell
 docker compose logs --tail 100 airbar_server
 ```
 
 **Linux :**
+
 ```bash
 docker compose logs --tail 100 airbar_server
 ```
 
 **✅ Attendu :**
+
 - Pas d'erreur `relation ... does not exist`
 - Pas de boucle de restart
-- Le serveur annonce bien `runMode: production`
+- Le serveur annonce le `runMode` prévu (`production` ou `staging`)
 
 ### Test rapide de l'API
 
-**Windows :**
-```powershell
-curl http://localhost:8080
+Pour Caddy et sa CA locale, depuis une machine ayant accès au certificat racine public `root.crt`, remplacez `ADRESSE_PUBLIQUE` par le nom ou l'IP correspondant au certificat et à `PUBLIC_ADDRESS` :
+
+```bash
+curl --cacert root.crt "https://ADRESSE_PUBLIQUE/"
 ```
 
-**Linux :**
-```bash
-curl http://localhost:8080
-```
+Une réponse HTTP prouve la connexion TLS, pas le bon fonctionnement métier : testez aussi la connexion et les opérations essentielles depuis l'application avec le certificat épinglé. Si l'installation utilise encore HTTP, adaptez le test au port réellement publié.
 
 ### Vérifier la présence de la CA locale (si architecture Caddy/TLS en place)
 
-Si le serveur utilise l'architecture Caddy/TLS (branche `securite`, voir [migration_http_vers_caddy_tls.md](migration_http_vers_caddy_tls.md)), vérifiez que la copie extraite du certificat racine n'a pas disparu du serveur :
-
-**Windows et Linux :**
-```bash
-ls -la root.crt root.key
-```
-
-**❌ Si absents :** pas d'inquiétude en soi, le CA source reste intact dans le volume Docker `caddy_data` (sauf `docker compose down -v`). Vérifiez simplement que vous avez déjà une copie à jour dans `~/AirBar-Secrets-Backup/`, sinon ré-extrayez :
-
-```bash
-docker compose -f docker-compose.yaml -f docker-compose.migration.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt
-docker compose -f docker-compose.yaml -f docker-compose.migration.yml cp caddy:/data/caddy/pki/authorities/local/root.key ./root.key
-```
-
-(Retirer les `-f docker-compose.migration.yml` si ce fichier n'est plus utilisé sur ce serveur, voir étape 7.1 du guide de migration.)
+Vérifiez que le volume Caddy attendu et une sauvegarde sécurisée de la CA sont disponibles. La présence ou l'absence de copies locales `root.crt` et `root.key` ne prouve pas l'état du volume. La clé privée ne doit jamais être distribuée avec l'application ; reportez-vous au [guide de migration](migration_http_vers_caddy_tls.md) pour la sauvegarde de la CA.
 
 ## 9. En cas de problème : revenir en arrière
 
 ### Revenir au code précédent
 
-**Windows (PowerShell) :**
-```powershell
-cd C:\airbar_production\airbar_backend
-git checkout <commit-note-etape-1>
-cd .\airbar_backend_server
-docker compose up -d --build
-```
+Arrêtez les accès en écriture et vérifiez la compatibilité du schéma actuel avec l'ancien code. Si des migrations ont déjà été appliquées, revenir au seul commit précédent ne les annule pas et peut rendre l'application inutilisable.
 
-**Linux (Bash) :**
-```bash
-cd ~/airbar_production/airbar_backend
-git checkout <commit-note-etape-1>
-cd airbar_backend_server
-docker compose up -d --build
-```
+Après sauvegarde des changements locaux, récupérez le commit noté à l'étape 1 et restaurez les fichiers de configuration compatibles. Prévoyez, si nécessaire, la restauration de la base décrite ci-dessous **avant** de reconstruire et redémarrer l'ancien serveur. Le retour à un commit précis avec `git switch --detach` laisse Git en état « HEAD détachée » ; repassez ensuite sur la branche prévue après validation.
 
-### Restaurer la base si une migration a corrompu les données
+### Restaurer la base si nécessaire
 
-**Windows (PowerShell) :**
-```powershell
-docker compose stop airbar_server
-docker cp .\backups\<fichier_backup>.dump airbar_postgres_prod:/tmp/restore.dump
-docker exec airbar_postgres_prod pg_restore -U postgres -d airbar_backend --clean --if-exists /tmp/restore.dump
-docker compose up -d airbar_server
-```
-
-**Linux (Bash) :**
-```bash
-docker compose stop airbar_server
-docker cp ./backups/<fichier_backup>.dump airbar_postgres_prod:/tmp/restore.dump
-docker exec airbar_postgres_prod pg_restore -U postgres -d airbar_backend --clean --if-exists /tmp/restore.dump
-docker compose up -d airbar_server
-```
+Arrêtez tous les accès en écriture et conservez l'état actuel avant toute intervention. Une restauration écrase potentiellement des données créées depuis le dump : validez la perte acceptable. Testez d'abord le dump et sa restauration sur une **base vide isolée** avec la version de PostgreSQL, les extensions et les droits appropriés. Planifiez ensuite la restauration de production et le retour au code et à la configuration compatibles ; vérifiez les erreurs de `pg_restore` et les données restaurées avant de redémarrer. `pg_restore --clean` sur une base existante ne garantit pas une remise à zéro complète.
 
 ---
 
@@ -373,16 +299,16 @@ docker compose up -d airbar_server
 - [ ] Commit actuel noté (étape 1)
 - [ ] Backup base de données effectué (étape 2)
 - [ ] `.env` sauvegardé (étape 3)
-- [ ] `git pull` effectué sans conflit (étape 4)
+- [ ] Branche vérifiée et modifications locales sauvegardées hors dépôt (étape 4)
 - [ ] Fichiers sensibles (`docker-compose.yaml`, `production.yaml`) vérifiés (étape 5)
-- [ ] Image reconstruite (`--build`) (étape 6)
-- [ ] Migrations appliquées si nécessaire (étape 7)
+- [ ] Image reconstruite sans lancement prématuré (étape 6)
+- [ ] Migrations examinées avant application, puis versions vérifiées (étape 7)
 - [ ] Logs vérifiés (pas de crash) (étape 8)
 - [ ] API testée et fonctionnelle (étape 8)
-- [ ] CA locale (`root.crt`/`root.key`) toujours présente ou re-sauvegardée si absente, si architecture Caddy/TLS (étape 8)
+- [ ] Volume et sauvegarde sécurisée de la CA vérifiés si Caddy/TLS (étape 8)
 - [ ] Plan de rollback identifié (commit + backup) au cas où (étape 9)
 
 ---
 
-**📝 Maintenu par :** Philippe Robert ([@rorophil](https://github.com/rorophil))  
-**📅 Dernière mise à jour :** 2026-08-16
+**📝 Maintenu par :** Philippe Robert ([@rorophil](https://github.com/rorophil))
+**📅 Dernière mise à jour :** 2026-12-02
