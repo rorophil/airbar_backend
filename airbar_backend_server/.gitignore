@@ -19,3 +19,9 @@ config/firebase_service_account_key.json
 
 # fichier .env
 .env
+
+# Visual Studio Code settings
+.vscode/
+
+# Dart package lock file
+pubspec.lock

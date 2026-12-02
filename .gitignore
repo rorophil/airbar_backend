@@ -37,3 +37,4 @@ coverage/
 
 # Build outputs
 **/web/app/
+pubspec.lock
