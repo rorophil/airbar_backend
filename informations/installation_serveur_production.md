@@ -3,8 +3,32 @@
 ## Installation Serveur Local ou Distant (Windows / Linux)
 
 **Version:** 3.0
-**Date:** 2026-10-12
+**Dernière mise à jour :** 2026-12-21
 **Testé sur:** Windows 10/11, Ubuntu 22.04/24.04
+
+---
+
+## Avant de commencer : mode d'emploi pour débuter
+
+Ce guide sert à une **première installation**. Pour un serveur qui fonctionne déjà et contient des données, utilisez plutôt le [guide de mise à jour](mise_a_jour_serveur.md). Faites d'abord un essai sur une machine de test.
+
+1. **Identifiez les deux machines.** Votre *ordinateur local* est celui devant vous. Le *serveur distant* est la machine qui exécutera AirBar. Si le serveur est votre ordinateur, il n'y en a qu'une.
+2. **Ouvrez un terminal sur votre ordinateur** : Terminal sur macOS/Linux, ou PowerShell sur Windows. Une commande se copie dans ce terminal, puis s'exécute avec **Entrée**.
+3. **Pour un serveur Linux distant**, connectez-vous par SSH. Exemple si l'alias SSH `ubuntuVMMB` est déjà configuré :
+
+   ```bash
+   ssh ubuntuVMMB
+   ```
+
+   Sinon, remplacez `utilisateur` et `adresse-du-serveur` dans `ssh utilisateur@adresse-du-serveur` par les valeurs fournies pour votre serveur. Acceptez une nouvelle empreinte SSH uniquement après l'avoir vérifiée par un canal fiable. Si un mot de passe est demandé, la saisie ne s'affiche pas : c'est normal.
+
+4. Après connexion, les commandes s'exécutent **sur le serveur** jusqu'à la commande `exit`. Pour une copie *vers votre ordinateur*, ouvrez un second terminal local ou quittez SSH avec `exit`.
+5. Un bloc marqué **Linux/Bash** s'exécute sur Linux ; un bloc **Windows/PowerShell** s'exécute dans PowerShell sur le serveur Windows. Ne lancez pas les deux variantes. Dans les exemples, remplacez les noms, chemins et adresses indiqués avant d'appuyer sur Entrée ; ne recopiez pas les chevrons `<...>`.
+6. Après chaque commande, attendez le retour de l'invite. En cas d'erreur, arrêtez-vous et cherchez la cause avant de poursuivre. Ne partagez jamais les mots de passe, le contenu de `.env`, les clés ou les sauvegardes.
+
+**Repères Linux :** `~` désigne le dossier personnel de l'utilisateur connecté ; `cd` change de dossier ; `pwd` affiche le dossier actuel ; `ls` liste son contenu. Dans `nano`, **Ctrl+O**, puis **Entrée**, enregistre ; **Ctrl+X** quitte. `sudo` demande les droits administrateur : comprenez la commande avant de l'exécuter.
+
+**Mots utiles :** un *conteneur* exécute un service ; une *image* sert à le construire ; un *volume* conserve des données ; Compose décrit et lance les services ; Caddy fournit HTTPS ; la *CA* est l'autorité qui signe son certificat ; une *migration* modifie le schéma de la base. Un redémarrage ne remplace jamais une sauvegarde.
 
 ---
 
@@ -41,7 +65,9 @@
 └───────────────────────────────────────────────────────────┘
 ```
 
-**Depuis la version 3.0 :** seul le port **443 (HTTPS)** est exposé publiquement. Caddy termine le TLS avec sa propre CA locale (`tls internal`, aucun nom de domaine requis) et relaie le trafic vers `airbar_server:8080` à l'intérieur du réseau Docker. Les ports 8080 (API), 8081 (Insights) et 8082 (Web) ne sont plus accessibles depuis l'extérieur.
+**Avec le Compose Caddy :** l'API est publiée sur le port **443 (HTTPS)**. Caddy termine le TLS avec sa propre CA locale (`tls internal`, aucun nom de domaine requis) et relaie le trafic vers `airbar_server:8080` à l'intérieur du réseau Docker. Le Compose standard ne publie pas les ports API 8080, 8081 et 8082 ; une surcouche de migration peut toutefois publier 8080.
+
+**Attention :** le Compose de ce dépôt publie aussi PostgreSQL (5432) et Redis (6379) sur l'hôte. Ne supposez pas que seul 443 est accessible : vérifiez `docker compose ps` et limitez l'accès à ces services avant une mise en production. Les règles UFW seules peuvent ne pas filtrer les ports publiés par Docker ; vérifiez la configuration réseau et de pare-feu propre à votre installation.
 
 L'application Flutter épingle (certificate pinning) le certificat racine de cette CA locale : elle n'accepte que ce certificat précis, jamais une CA publique quelconque — voir [Déploiement](#déploiement) pour la procédure d'extraction/épinglage.
 
@@ -134,6 +160,8 @@ docker compose version
 ssh utilisateur@adresse-ip-serveur
 ```
 
+Remplacez les deux parties de l'adresse avant exécution. Une fois connecté, `pwd` affiche le dossier courant sur le serveur. Les commandes suivantes s'exécutent dans cette session SSH. Cette procédure Docker utilise le dépôt **Ubuntu** : pour Debian ou une autre distribution, suivez la documentation officielle correspondante plutôt que de copier ces commandes.
+
 #### 2. Installer Git
 
 ```bash
@@ -170,6 +198,8 @@ docker compose version
 
 #### 4. Configurer les permissions Docker (optionnel mais recommandé)
 
+L'appartenance au groupe `docker` donne un accès équivalent à des droits administrateur sur la machine. Ne l'accordez qu'à un utilisateur de confiance.
+
 ```bash
 # Ajouter l'utilisateur au groupe docker pour éviter sudo
 sudo usermod -aG docker $USER
@@ -196,6 +226,7 @@ Deux branches de production coexistent actuellement, **non fusionnées entre ell
 | **`securite`** | Nouvelle architecture Caddy + TLS (CA locale) + certificate pinning, voir [migration_http_vers_caddy_tls.md](migration_http_vers_caddy_tls.md) |
 
 Dans toutes les commandes ci-dessous, remplacez `<branche>` par `prod` ou `securite` selon celle que vous souhaitez déployer.
+Ces noms et leurs fonctionnalités peuvent évoluer : vérifiez la branche approuvée et son Compose avant de choisir. Ne copiez pas littéralement `<branche>` : par exemple, pour la branche `securite`, écrivez `-b securite`.
 
 ### 1. Récupérer le code source
 
@@ -214,6 +245,8 @@ cd .\airbar_backend\airbar_backend_server
 # Vérifier la structure
 dir
 ```
+
+Le clonage crée `airbar_backend` ; n'exécutez pas cette étape par-dessus un dépôt existant. Si la connexion à GitHub ou le clonage échoue, arrêtez-vous avant de continuer. `dir` doit montrer notamment `docker-compose.yaml` et `Dockerfile`.
 
 #### Linux (Bash)
 
@@ -316,6 +349,8 @@ nano .env
 
 **Contenu du fichier `.env` :**
 
+L'exemple ci-dessous illustre le format : **ne réutilisez jamais ces valeurs de secrets**. Définissez des secrets uniques pour chaque environnement et conservez-les dans un gestionnaire adapté.
+
 ```env
 # ============================================
 # AIRBAR BACKEND - CONFIGURATION PRODUCTION
@@ -358,6 +393,16 @@ SERVERPOD_PASSWORD_JWT_HMAC_SHA512_PRIVATE_KEY=QjjCRgRcEwJcjwH2sjbxF9n24TLvIpYL
 # Doit correspondre à : passwords.yaml -> production -> emailSecretHashPepper
 SERVERPOD_PASSWORD_EMAIL_SECRET_HASH_PEPPER=9j7p2HCkJevye1Eo8GndwhKSaw7X2SKd
 ```
+
+> **Adresse et certificat Caddy :** `PUBLIC_ADDRESS` doit être le nom DNS ou l'adresse IP que les clients utilisent dans leur URL HTTPS. En cas d'adresse IP dynamique, notamment sur une VM, vérifiez-la après un redémarrage ou un changement de réseau : une ancienne valeur peut provoquer une erreur TLS, même si Caddy fonctionne. L'adresse à renseigner est celle vue par les clients ; derrière un NAT, elle peut différer de l'adresse locale du serveur. Un nom DNS stable peut éviter de modifier l'application à chaque changement d'IP.
+>
+> Après sauvegarde du `.env`, modifiez uniquement celui de l'environnement concerné, puis recréez Caddy pour lui transmettre la nouvelle variable. Depuis `airbar_backend_server`, avec le même projet Compose, fichier d'environnement et éventuelles surcouches que le déploiement :
+>
+> ```bash
+> docker compose up -d --no-deps caddy
+> ```
+>
+> Adaptez la commande si des options `-f`, `--env-file` ou `-p` sont utilisées ; le serveur doit déjà fonctionner. Vérifiez aussi l'URL configurée dans l'application et les `publicHost` de `config/<mode>.yaml` : la configuration Serverpod étant copiée dans l'image, une modification de ce fichier exige une reconstruction et un redéploiement du serveur. Testez HTTPS avec la CA publique de l'environnement, par exemple `curl --cacert root.crt https://ADRESSE_PUBLIQUE/`, puis testez l'application. Ne désactivez pas la vérification TLS. Conservez les volumes Caddy : le changement d'adresse ne nécessite pas de supprimer ni de régénérer la CA.
 
 #### Étape 3.3 : Sécuriser le fichier `.env`
 
@@ -497,11 +542,11 @@ airbar_caddy_production     Up                  0.0.0.0:443->443/tcp
 
 **✅ Tous les services doivent être "Up"**
 **✅ PostgreSQL et Redis doivent être "healthy"**
-**✅ Seul `caddy` doit publier un port sur l'hôte (443) — `airbar_server` ne doit avoir aucun port publié**
+**✅ `airbar_server` ne doit avoir aucun port publié** dans le Compose standard. Vérifiez aussi l'exposition effective de PostgreSQL et Redis et restreignez-la avant la production.
 
 ### 3. Appliquer les migrations de base de données
 
-**⚠️ À exécuter UNIQUEMENT au premier déploiement ou après mise à jour du schéma**
+**⚠️ À exécuter UNIQUEMENT au premier déploiement ou après mise à jour du schéma.** Pour une base existante, suivez plutôt le [guide de mise à jour](mise_a_jour_serveur.md) : sauvegarde, arrêt des écritures et examen des migrations sont indispensables.
 
 **Windows (PowerShell) :**
 
@@ -514,6 +559,8 @@ docker compose -f .\docker-compose.yaml run --rm airbar_server --apply-migration
 ```bash
 docker compose -f ./docker-compose.yaml run --rm airbar_server --apply-migrations
 ```
+
+La commande démarre aussi un serveur temporaire et reste au premier plan. Après son initialisation et la vérification des migrations dans les messages, appuyez sur **Ctrl+C** pour l'arrêter ; ne lancez pas une seconde migration en parallèle. Si une erreur apparaît, arrêtez la procédure et analysez-la.
 
 > **ℹ️ Serverpod 4 :** le `docker-entrypoint.sh` lance déjà `./bin/server` avec `--mode`, `--server-id`, `--logging` et `--role` lus depuis les variables d'environnement du service ; seul `--apply-migrations` est à transmettre. Cette note s'applique à toutes les commandes de migration de ce document.
 >
@@ -563,70 +610,26 @@ docker compose -f .\docker-compose.yaml restart airbar_server
 docker compose -f ./docker-compose.yaml restart airbar_server
 ```
 
-### 5. Extraire et sauvegarder la CA locale Caddy (à faire une fois)
+### 5. Sauvegarder la CA locale Caddy et préparer le certificat client
 
-Caddy génère sa propre autorité de certification locale au premier démarrage. Il faut l'extraire pour l'épingler (certificate pinning) dans l'application Flutter, et la sauvegarder en lieu sûr.
+Caddy conserve sa CA dans son volume de données. Elle comprend un certificat **public** (`root.crt`) et une clé **privée** : seule la partie publique peut être distribuée aux clients. Ne copiez jamais la clé privée dans le dépôt, le contexte Docker ou l'application.
 
-```bash
-# Depuis le dossier airbar_backend_server, sur le serveur (local ou distant via SSH)
-docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt
-docker compose cp caddy:/data/caddy/pki/authorities/local/root.key ./root.key
+1. Une fois Caddy démarré, suivez l'[étape 3 du guide de mise à jour](mise_a_jour_serveur.md#3-sauvegarder-les-fichiers-de-configuration-locaux) pour sauvegarder les volumes Caddy dans un dossier privé hors dépôt, puis sur une autre machine. Vérifiez la sauvegarde. Elle contient la clé privée.
+2. Pour récupérer **uniquement le certificat public** sur un serveur Linux, depuis `airbar_backend_server`, copiez les commandes suivantes. Le dossier indiqué doit être hors du dépôt et du contexte Docker :
 
-# Vérifier leur présence avant de passer à la suite
-ls -la root.crt root.key
-```
+   ```bash
+   umask 077
+   mkdir -p "$HOME/airbar-backups/public"
+   chmod 700 "$HOME/airbar-backups/public"
+   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$HOME/airbar-backups/public/root.crt"
+   ls -l "$HOME/airbar-backups/public/root.crt"
+   ```
 
-**Sauvegarder la CA hors du serveur**, sur une machine de confiance — la procédure diffère selon le type d'installation :
+   Réutilisez les mêmes options Compose que pour le déploiement. Pour Windows, créez un dossier privé hors dépôt et adaptez le chemin de destination de `docker compose cp`.
+3. Si l'application est construite sur un autre ordinateur, copiez-y le seul `root.crt` par un canal fiable, par exemple `scp`. Vérifiez son empreinte par un canal indépendant avant de lui faire confiance. Le certificat public ne remplace pas la sauvegarde protégée de la clé privée.
+4. Suivez la configuration de l'application Flutter pour installer ou épingler **le certificat de son environnement**, puis recompilez et testez l'application. Staging et production doivent avoir des CA distinctes.
 
-**Serveur local** (vous êtes déjà sur la machine, un simple `cp` suffit à sortir le fichier du dépôt Git vers un dossier non versionné) :
-
-```bash
-mkdir -p ~/AirBar-Secrets-Backup/production
-cp root.crt root.key ~/AirBar-Secrets-Backup/production/
-chmod 600 ~/AirBar-Secrets-Backup/production/root.key
-```
-
-**Serveur distant (accessible via SSH)** : un `cp` exécuté sur le serveur ne fait que déplacer la CA d'un dossier à l'autre **sur cette même machine** — ça ne protège pas contre une compromission du serveur lui-même. Il faut rapatrier les fichiers vers votre poste local via `scp`, donc exécuter ces commandes **depuis votre poste local**, pas depuis le serveur :
-
-```bash
-# À exécuter depuis le terminal de votre ordinateur, après avoir quitté la session SSH
-# (l'invite ne doit plus commencer par apps@docker-ce-ubuntu-airbarserver)
-mkdir -p ~/AirBar-Secrets-Backup/production
-scp apps@docker-ce-ubuntu-airbarserver:~/airbarserver/airbar_backend/airbar_backend_server/root.crt ~/AirBar-Secrets-Backup/production/root.crt
-scp apps@docker-ce-ubuntu-airbarserver:~/airbarserver/airbar_backend/airbar_backend_server/root.key ~/AirBar-Secrets-Backup/production/root.key
-chmod 600 ~/AirBar-Secrets-Backup/production/root.key
-```
-
-Si `docker-ce-ubuntu-airbarserver` n'est pas joignable depuis votre ordinateur, remplacez-le par l'adresse IP publique ou le nom DNS accessible depuis votre ordinateur. S'il se résout en `127.0.1.1`, il désigne la machine locale, pas le serveur distant.
-
-Si `scp` répond `Permission denied` pour `root.crt` ou `root.key`, reconnectez-vous au serveur et vérifiez les droits :
-
-```bash
-cd ~/airbarserver/airbar_backend/airbar_backend_server
-ls -l root.crt root.key
-```
-
-Si les fichiers ne sont pas lisibles par `apps`, donnez à cet utilisateur la propriété des copies extraites, en protégeant la clé privée :
-
-```bash
-sudo chown apps:apps root.crt root.key
-chmod 644 root.crt
-chmod 600 root.key
-```
-
-Quittez ensuite le serveur avec `exit` et relancez `scp` depuis le terminal de votre ordinateur.
-
-Une fois la sauvegarde hors serveur confirmée, vous pouvez supprimer les copies restées sur le serveur distant (`rm root.crt root.key`) : ce ne sont que des extractions dérivées, reproductibles à tout moment depuis le volume `caddy_data` tant qu'il n'est pas supprimé (`docker compose down -v`).
-
-⚠️ **Ne jamais réutiliser la même CA entre l'environnement de test (staging) et la production.** Chaque environnement a sa propre CA locale, générée indépendamment par son propre conteneur Caddy.
-
-**Épingler le certificat dans l'application Flutter :**
-
-```bash
-cp root.crt "<chemin-vers-le-repo-airbar>/assets/certs/production_root_ca.pem"
-```
-
-Puis recompiler/republier l'application (`flutter build ...`). Le `ServerpodClientProvider` côté Flutter charge automatiquement ce fichier et n'accepte que cette CA (`SecurityContext(withTrustedRoots: false)`), ce qui bloque toute interception (MITM) même avec un certificat émis par une CA publique valide.
+Ne supprimez jamais le volume `caddy_data` pour extraire le certificat ; `docker compose down -v` supprimerait la CA et d'autres données.
 
 ---
 
@@ -658,47 +661,31 @@ Web Server listening on port 8082
 
 - `password authentication failed` → Voir [Dépannage](#problème-dauthentification-postgresql)
 - `No such file or directory: endpoints.dart` → Voir [Dépannage](#fichiers-générés-manquants)
-- `relation "users" does not exist` → Relancer les migrations
+- `relation "users" does not exist` → Examiner l'état et les migrations avant toute application ; voir le [guide de mise à jour](mise_a_jour_serveur.md#7-examiner-puis-appliquer-les-migrations).
 
 ### 2. Tester l'API (Health Check)
 
-**Depuis le serveur :**
+**Depuis le serveur ou votre ordinateur disposant du certificat public :** remplacez le chemin du certificat et l'adresse par leurs valeurs réelles.
 
 ```bash
-curl -k https://adresse-ip-serveur/
+curl --cacert chemin/vers/root.crt https://adresse-ip-serveur/
 ```
 
 > ⚠️ Utilisez bien la valeur de `PUBLIC_ADDRESS` (définie dans `.env`), **pas** `curl -k https://localhost/` : Caddy ne présente un certificat (`tls internal`) que pour l'hôte `$PUBLIC_ADDRESS`. L'option `default_sni` du Caddyfile ne s'applique qu'aux connexions **sans SNI** (cas d'une IP littérale) ; `localhost` est un nom d'hôte qui envoie un SNI explicite, non reconnu par Caddy, d'où l'erreur `tlsv1 alert internal error` (voir [Dépannage](#erreur-tls--alert-internal-error--caddy)).
 
-**Depuis un autre poste (si le pare-feu autorise le port 443) :**
+**Depuis un autre poste (si le pare-feu autorise le port 443), avec une copie vérifiée du certificat public :**
 
 ```bash
-curl -k https://adresse-ip-serveur/
+curl --cacert chemin/vers/root.crt https://adresse-ip-serveur/
 ```
 
-Le `-k` est normal tant que le certificat racine de Caddy n'est pas installé localement : c'est un certificat auto-signé, destiné au pinning côté app plutôt qu'à une validation par une CA publique.
+Ne désactivez pas la vérification TLS : si elle échoue, vérifiez l'adresse, le certificat et la CA configurée dans l'application.
 
-**Réponse attendue :**
-
-```json
-{"status":"ok","version":"4.0.3"}
-```
+Une réponse HTTP confirme la connexion TLS, pas le fonctionnement métier. Testez aussi la connexion et les opérations essentielles depuis l'application.
 
 ### 3. Accéder à Serverpod Insights (monitoring)
 
-Depuis la version 3.0, Insights (port 8081) n'est plus exposé publiquement (seul Caddy/443 l'est). Pour y accéder malgré tout, ouvrez un tunnel SSH vers le serveur :
-
-```bash
-ssh -L 8081:localhost:8081 utilisateur@adresse-ip-serveur
-```
-
-Puis, dans un navigateur sur votre poste local :
-
-```
-http://localhost:8081
-```
-
-**Page attendue :** Dashboard Serverpod Insights avec graphiques de performances
+Le Compose standard ne publie pas le port Insights 8081 sur l'hôte : un tunnel SSH vers `localhost:8081` ne suffit donc pas. Son accès nécessite une configuration spécifique et sécurisée ; ne publiez pas ce port sur Internet pour contourner cette restriction.
 
 ### 4. Vérifier les données de base
 
@@ -758,10 +745,10 @@ Puis redémarrer uniquement Caddy (pas besoin de rebuild, le fichier est monté 
 
 ```bash
 docker compose restart caddy
-curl -k https://adresse-ip-serveur/
+curl --cacert chemin/vers/root.crt https://adresse-ip-serveur/
 ```
 
-> ⚠️ Testez bien avec l'adresse IP publique (valeur de `PUBLIC_ADDRESS`), pas avec `curl -k https://localhost/` : `localhost` envoie un SNI explicite que `default_sni` ne couvre pas (cette option ne s'applique qu'aux connexions **sans SNI**, typiquement par IP littérale), donc le test échouerait quand même avec `tlsv1 alert internal error`.
+> ⚠️ Remplacez le chemin du certificat et l'adresse par leurs valeurs réelles. Testez avec l'adresse configurée dans `PUBLIC_ADDRESS`, pas avec `localhost` si le certificat est émis pour une autre adresse.
 
 ### Problème d'authentification PostgreSQL
 
@@ -773,45 +760,9 @@ ERROR: password authentication failed for user "postgres"
 
 **Cause :** Le mot de passe dans `.env` ne correspond pas au mot de passe configuré dans PostgreSQL.
 
-**Solution 1 : Réinitialiser PostgreSQL (RECOMMANDÉ au premier déploiement)**
+**Marche à suivre :** ne supprimez pas le volume PostgreSQL : il contient la base. Vérifiez d'abord le mode (`production` ou `staging`), le projet Compose et les noms des conteneurs avec `docker compose ps`. Comparez les secrets dans les fichiers appropriés **en privé**, sans les copier dans un message ni dans une commande enregistrée dans l'historique.
 
-```bash
-# 1. Arrêter tous les services
-docker compose down
-
-# 2. Supprimer le volume PostgreSQL (⚠️ PERTE DE DONNÉES)
-docker volume rm airbar_backend_server_postgres_data
-
-# 3. Vérifier le fichier .env
-cat .env | grep POSTGRES_PASSWORD
-# Doit correspondre à passwords.yaml -> production -> database
-
-# 4. Redémarrer avec le bon mot de passe
-docker compose up -d
-
-# 5. Attendre que PostgreSQL soit healthy (15-20 secondes)
-docker compose ps
-
-# 6. Relancer les migrations
-docker compose run --rm airbar_server --apply-migrations
-```
-
-**Solution 2 : Modifier le mot de passe PostgreSQL existant**
-
-```bash
-# 1. Se connecter à PostgreSQL (avec l'ancien mot de passe si possible)
-docker compose exec postgres psql -U postgres
-
-# 2. Changer le mot de passe
-ALTER USER postgres WITH PASSWORD 'nouveau-mot-de-passe-depuis-env';
-\q
-
-# 3. Mettre à jour .env avec le nouveau mot de passe
-nano .env  # ou notepad .env sur Windows
-
-# 4. Redémarrer le serveur
-docker compose restart airbar_server
-```
+Modifier `.env` ne change pas le mot de passe déjà enregistré dans une base existante. Si les valeurs ne correspondent pas, faites une sauvegarde vérifiée et demandez l'aide d'un administrateur pour coordonner la modification du mot de passe PostgreSQL et la recréation des services concernés. `docker compose restart` ne recharge pas les nouvelles variables d'environnement.
 
 ### Fichiers générés manquants
 
@@ -941,67 +892,25 @@ docker compose -f ./docker-compose.yaml restart
 
 ### Mettre à jour le code
 
-```bash
-# 1. Sauvegarder la base de données
-docker exec airbar_postgres_prod pg_dump -U postgres -d airbar_backend -F c -f /tmp/backup.dump
-docker cp airbar_postgres_prod:/tmp/backup.dump ./backup_$(date +%Y%m%d_%H%M%S).dump
-
-# 2. Se placer dans le dossier du dépôt, récupérer les mises à jour
-cd ~/airbar_production/airbar_backend
-git pull origin <branche>
-
-# 3. Rebuild et redémarrage (depuis airbar_backend_server)
-cd airbar_backend_server
-docker compose down
-docker compose up -d --build
-
-# 4. Appliquer les nouvelles migrations (si nécessaire)
-docker compose run --rm airbar_server --apply-migrations
-```
-
-> Le Caddyfile et les volumes `caddy_data`/`caddy_config` ne sont pas affectés par un `docker compose down` (sans `-v`) : la CA locale persiste entre les mises à jour.
+Suivez les étapes du [guide de mise à jour](mise_a_jour_serveur.md), dans l'ordre : état initial, sauvegardes vérifiées, récupération du code, examen des migrations, déploiement puis tests. Une mise à jour ne doit pas démarrer la nouvelle version avant que les migrations nécessaires aient été examinées.
 
 ### Sauvegarder la base de données
 
-```bash
-# Créer le dossier backups
-mkdir -p backups
-
-# Dump PostgreSQL
-docker exec airbar_postgres_prod pg_dump -U postgres -d airbar_backend -F c -f /tmp/backup.dump
-
-# Copier localement
-docker cp airbar_postgres_prod:/tmp/backup.dump ./backups/airbar_$(date +%Y%m%d_%H%M%S).dump
-```
+Suivez l'[étape 2 du guide de mise à jour](mise_a_jour_serveur.md#2-sauvegarder-la-base-de-données-obligatoire), y compris la copie hors serveur et le test de restauration. Ne placez pas de dump dans le dépôt ou le contexte de build.
 
 ### Restaurer une sauvegarde
 
-```bash
-# Copier le backup dans le conteneur
-docker cp ./backups/airbar_20260816_120000.dump airbar_postgres_prod:/tmp/restore.dump
-
-# Restaurer
-docker exec airbar_postgres_prod pg_restore -U postgres -d airbar_backend -c /tmp/restore.dump
-```
+Une restauration peut écraser les données récentes. Arrêtez les écritures et testez d'abord la sauvegarde sur une base vide et isolée ; suivez les précautions de l'[étape 9 du guide de mise à jour](mise_a_jour_serveur.md#9-en-cas-de-problème--revenir-en-arrière). Ne lancez pas `pg_restore -c` directement sur la base de production sans plan de restauration validé.
 
 ### Sauvegarder/vérifier la CA Caddy
 
-La CA locale (`root.crt`/`root.key`) est générée une seule fois et persistée dans le volume `caddy_data`. Elle ne doit être renouvelée qu'en cas de compromission suspectée. Vérifier périodiquement que la sauvegarde externe est toujours à jour.
-
-**Serveur local** (la sauvegarde `~/AirBar-Secrets-Backup/production/` est sur la même machine) :
+La CA locale est persistée dans le volume `caddy_data`. Vérifiez régulièrement la sauvegarde externe selon l'[étape 3 du guide de mise à jour](mise_a_jour_serveur.md#3-sauvegarder-les-fichiers-de-configuration-locaux). Depuis le dossier serveur, cette commande affiche l'empreinte du certificat public utilisé par Caddy, sans afficher la clé :
 
 ```bash
-diff <(docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt -) ~/AirBar-Secrets-Backup/production/root.crt
+docker compose exec caddy sha256sum /data/caddy/pki/authorities/local/root.crt
 ```
 
-**Serveur distant (accessible via SSH)** : la sauvegarde est sur votre poste local, pas sur le serveur — exécutez la comparaison depuis votre poste local en lisant le certificat du serveur à travers SSH :
-
-```bash
-# Depuis votre poste local (pas le serveur)
-ssh apps@docker-ce-ubuntu-airbarserver 'cd ~/airbarserver/airbar_backend/airbar_backend_server && docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt -' | diff - ~/AirBar-Secrets-Backup/production/root.crt
-```
-
-Aucune différence attendue tant que le volume `caddy_data` n'a pas été recréé (`docker compose down -v` supprimerait la CA — à éviter en production).
+Comparez-la à l'empreinte du certificat public sauvegardé (`sha256sum chemin/vers/root.crt` sur Linux, `shasum -a 256 chemin/vers/root.crt` sur macOS ou `Get-FileHash -Algorithm SHA256 chemin\vers\root.crt` sur Windows). Des empreintes différentes doivent être examinées avant de modifier les clients. La comparaison du certificat ne remplace pas un test de restauration de la sauvegarde du volume.
 
 ### Voir les logs en temps réel
 
@@ -1018,13 +927,7 @@ docker compose logs -f postgres
 
 ### Nettoyer les ressources Docker
 
-```bash
-# Supprimer les images non utilisées
-docker system prune -a
-
-# Supprimer les volumes orphelins
-docker volume prune
-```
+Ne lancez pas de nettoyage global sans avoir identifié chaque ressource et vérifié les sauvegardes. Les commandes de nettoyage Docker peuvent supprimer des images ou des volumes nécessaires, y compris à d'autres projets sur le serveur. En particulier, ne lancez pas `docker compose down -v` : cette option supprime les volumes du projet.
 
 ---
 
@@ -1089,6 +992,10 @@ sudo ufw status
 ---
 
 ## 📝 Changelog
+
+### Mise à jour du 2026-12-21
+
+- Explications pour débutants, vérifications de l'adresse Caddy et procédures de sauvegarde et de maintenance sécurisées.
 
 ### Version 3.4 (2026-10-20)
 
